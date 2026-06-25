@@ -107,6 +107,7 @@ export const CORPUS_REPOS: Record<CorpusId, RepoTarget[]> = {
     { owner: "soli92", repo: "soli-platform", branch: "main" },
     { owner: "soli92", repo: "koollector", branch: "main" },
     { owner: "soli92", repo: "soli-projects", branch: "main" },
+    { owner: "soli92", repo: "soli-multi-agents-factory", branch: "main" }, // Aggiunto 2026-06-25: soli-multi-agents-factory (ai_logs)
   ],
   agents_md: [
     { owner: "soli92", repo: "soli-agent", branch: "main" },
@@ -123,6 +124,8 @@ export const CORPUS_REPOS: Record<CorpusId, RepoTarget[]> = {
     { owner: "soli92", repo: "koollector", branch: "main" },
     { owner: "soli92", repo: "health-wand-and-fire", branch: "main" },
     { owner: "soli92", repo: "soli-projects", branch: "main" },
+    { owner: "soli92", repo: "soli-multi-agents-factory", branch: "main" }, // Aggiunto 2026-06-25: soli-multi-agents-factory (agents_md)
+    { owner: "soli92", repo: "llm-wiki-template", branch: "main" }, // Aggiunto 2026-06-25: llm-wiki-template (agents_md)
   ],
   repo_configs: [
     { owner: "soli92", repo: "soli-agent", branch: "main" },
@@ -139,6 +142,7 @@ export const CORPUS_REPOS: Record<CorpusId, RepoTarget[]> = {
     { owner: "soli92", repo: "koollector", branch: "main" },
     { owner: "soli92", repo: "health-wand-and-fire", branch: "main" },
     { owner: "soli92", repo: "soli-projects", branch: "main" },
+    { owner: "soli92", repo: "soli-multi-agents-factory", branch: "main" }, // Aggiunto 2026-06-25: soli-multi-agents-factory (repo_configs)
   ],
 };
 

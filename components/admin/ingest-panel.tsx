@@ -5,6 +5,172 @@ import { useIngestStream, type CorpusId } from "@/hooks/use-ingest-stream";
 import { RepoProgressRow } from "./repo-progress-row";
 import { PhaseIndicator } from "./phase-indicator";
 
+// ---------------------------------------------------------------------------
+// CorpusHealthSection — health status per corpus da GET /api/rag/health
+// ---------------------------------------------------------------------------
+
+interface CorpusHealthData {
+  corpusId: string;
+  lastIngestAt: string | null;
+  chunkCount: number;
+  repoCount: number;
+  status: "ok" | "stale" | "empty";
+}
+
+interface HealthResponse {
+  status: string;
+  timestamp: string;
+  corpora: Record<string, CorpusHealthData>;
+}
+
+type HealthState =
+  | { phase: "idle" }
+  | { phase: "loading" }
+  | { phase: "ok"; data: HealthResponse }
+  | { phase: "error"; message: string };
+
+function useCorpusHealth() {
+  const [state, setState] = React.useState<HealthState>({ phase: "idle" });
+
+  const refresh = React.useCallback(() => {
+    setState({ phase: "loading" });
+    fetch("/api/rag/health", { credentials: "include" })
+      .then(async (res) => {
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({})) as { error?: string };
+          throw new Error(body.error ?? `HTTP ${res.status}`);
+        }
+        return res.json() as Promise<HealthResponse>;
+      })
+      .then((data) => setState({ phase: "ok", data }))
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        setState({ phase: "error", message: msg });
+      });
+  }, []);
+
+  React.useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  return { state, refresh };
+}
+
+const CORPUS_LABELS: Record<string, string> = {
+  ai_logs: "AI_LOG",
+  agents_md: "AGENTS.md",
+  repo_configs: "Configs",
+};
+
+function StatusBadge({ status }: { status: "ok" | "stale" | "empty" }) {
+  if (status === "ok") {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800">
+        ok
+      </span>
+    );
+  }
+  if (status === "stale") {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-yellow-100 text-yellow-800">
+        stale
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800">
+      empty
+    </span>
+  );
+}
+
+function formatDate(iso: string | null): string {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString("it-IT", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function CorpusHealthSection() {
+  const { state, refresh } = useCorpusHealth();
+
+  return (
+    <div className="mt-6">
+      <div className="flex items-center justify-between mb-3">
+        <h3 className="text-sm font-medium text-gray-700">Cronologia ingest</h3>
+        <button
+          type="button"
+          onClick={refresh}
+          disabled={state.phase === "loading"}
+          className="text-xs text-blue-600 hover:text-blue-800 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {state.phase === "loading" ? "Aggiornamento…" : "Aggiorna"}
+        </button>
+      </div>
+
+      {state.phase === "idle" || state.phase === "loading" ? (
+        <div className="text-sm text-gray-400 py-3">Caricamento...</div>
+      ) : state.phase === "error" ? (
+        <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2">
+          Errore: {state.message}
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm border-collapse">
+            <thead>
+              <tr className="border-b border-gray-200">
+                <th className="text-left py-2 pr-4 text-xs font-medium text-gray-500 uppercase tracking-wide">
+                  Corpus
+                </th>
+                <th className="text-right py-2 pr-4 text-xs font-medium text-gray-500 uppercase tracking-wide">
+                  Chunks
+                </th>
+                <th className="text-right py-2 pr-4 text-xs font-medium text-gray-500 uppercase tracking-wide">
+                  Repo
+                </th>
+                <th className="text-left py-2 pr-4 text-xs font-medium text-gray-500 uppercase tracking-wide">
+                  Ultimo ingest
+                </th>
+                <th className="text-left py-2 text-xs font-medium text-gray-500 uppercase tracking-wide">
+                  Status
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {Object.entries(state.data.corpora).map(([id, h]) => (
+                <tr key={id} className="border-b border-gray-100 last:border-0">
+                  <td className="py-2 pr-4 text-gray-800 font-medium">
+                    {CORPUS_LABELS[id] ?? id}
+                  </td>
+                  <td className="py-2 pr-4 text-right text-gray-600">
+                    {h.chunkCount.toLocaleString("it-IT")}
+                  </td>
+                  <td className="py-2 pr-4 text-right text-gray-600">
+                    {h.repoCount}
+                  </td>
+                  <td className="py-2 pr-4 text-gray-600 whitespace-nowrap">
+                    {formatDate(h.lastIngestAt)}
+                  </td>
+                  <td className="py-2">
+                    <StatusBadge status={h.status} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="text-xs text-gray-400 mt-2">
+            Aggiornato alle {formatDate(state.data.timestamp)}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 type CorpusChoice = "ai_logs" | "agents_md" | "repo_configs" | "all";
 
 interface CorpusButton {
@@ -217,6 +383,8 @@ export function IngestPanel() {
           {"Seleziona un'opzione sopra per avviare il re-ingest."}
         </div>
       )}
+
+      <CorpusHealthSection />
     </div>
   );
 }

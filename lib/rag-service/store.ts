@@ -9,7 +9,7 @@
 import { createClient as createSupabase, type SupabaseClient } from "@supabase/supabase-js";
 import { CORPUS_REGISTRY, CURRENT_CORPUS_VERSION, requireEnv } from "./config";
 import { StoreError } from "./errors";
-import type { ChunkWithEmbedding, CorpusId, RetrievedChunk } from "./types";
+import type { ChunkWithEmbedding, CorpusHealth, CorpusId, RetrievedChunk } from "./types";
 
 let cachedClient: SupabaseClient | null = null;
 
@@ -148,4 +148,40 @@ export async function countCorpus(corpus: CorpusId): Promise<number> {
     throw new StoreError(`Count ${supabaseTable} failed: ${error.message}`);
   }
   return count ?? 0;
+}
+
+const STALE_THRESHOLD_MS = 7 * 24 * 60 * 60 * 1000; // 7 giorni
+
+/**
+ * Restituisce lo stato di salute di un corpus: ultimo ingest, conteggio chunk,
+ * conteggio repo distinti, stato (ok / stale / empty).
+ */
+export async function getCorpusHealth(corpus: CorpusId): Promise<CorpusHealth> {
+  const { supabaseTable } = CORPUS_REGISTRY[corpus];
+  const client = getClient();
+
+  // Conteggio chunk totali e repo distinti in una sola query con aggregati
+  const { data, error } = await client
+    .from(supabaseTable)
+    .select("repo, updated_at")
+    .order("updated_at", { ascending: false });
+
+  if (error) {
+    throw new StoreError(`Health query on ${supabaseTable} failed: ${error.message}`);
+  }
+
+  const rows = (data ?? []) as Array<{ repo: string; updated_at: string }>;
+
+  if (rows.length === 0) {
+    return { corpusId: corpus, lastIngestAt: null, chunkCount: 0, repoCount: 0, status: "empty" };
+  }
+
+  const lastIngestAt = rows[0].updated_at;
+  const chunkCount = rows.length;
+  const repoCount = new Set(rows.map((r) => r.repo)).size;
+
+  const ageMs = Date.now() - new Date(lastIngestAt).getTime();
+  const status = ageMs > STALE_THRESHOLD_MS ? "stale" : "ok";
+
+  return { corpusId: corpus, lastIngestAt, chunkCount, repoCount, status };
 }

@@ -22,6 +22,29 @@ import type {
   RepoTarget,
 } from "./types";
 
+type IngestLogEvent = {
+  level: "info" | "warn" | "error";
+  event:
+    | "fetch_error"
+    | "chunk_error"
+    | "embed_error"
+    | "upsert_error"
+    | "repo_start"
+    | "repo_done"
+    | "corpus_done";
+  corpus: string;
+  repo?: string;
+  errorType?: string;
+  errorMessage?: string;
+  chunkCount?: number;
+  durationMs?: number;
+  timestamp: string;
+};
+
+function logIngestEvent(event: IngestLogEvent): void {
+  console.log(JSON.stringify(event));
+}
+
 /**
  * Espande un pattern da DEFAULT_CONFIG_SOURCES.
  * Glob supportato: solo `*.ext` nell'ultimo segmento (es. `.github/workflows/*.yml`), non `**`.
@@ -137,20 +160,35 @@ export async function ingestCorpus(
 
     for (const target of repos) {
       options.onProgress?.({ type: "repo-start", repo: target.repo });
+      logIngestEvent({ level: "info", event: "repo_start", corpus, repo: target.repo, timestamp: new Date().toISOString() });
       try {
         const startedAtRepo = Date.now();
         const repoChunks: Chunk[] = [];
         let totalCharsForRepo = 0;
 
         for (const source of DEFAULT_CONFIG_SOURCES) {
-          const filenames = await expandSourcePattern(target, source);
+          let filenames: string[];
+          try {
+            filenames = await expandSourcePattern(target, source);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            logIngestEvent({ level: "error", event: "fetch_error", corpus, repo: target.repo, errorType: err instanceof Error ? err.constructor.name : "Error", errorMessage: msg, timestamp: new Date().toISOString() });
+            continue;
+          }
           for (const filename of filenames) {
-            const content = await fetchTextFile(
-              target.owner,
-              target.repo,
-              target.branch,
-              filename
-            );
+            let content: string | null;
+            try {
+              content = await fetchTextFile(
+                target.owner,
+                target.repo,
+                target.branch,
+                filename
+              );
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
+              logIngestEvent({ level: "error", event: "fetch_error", corpus, repo: target.repo, errorType: err instanceof Error ? err.constructor.name : "Error", errorMessage: msg, timestamp: new Date().toISOString() });
+              continue;
+            }
             if (content === null) continue;
 
             totalCharsForRepo += content.length;
@@ -166,10 +204,12 @@ export async function ingestCorpus(
               });
               repoChunks.push(...fileChunks);
             } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
               console.warn(
                 `[ingest] selectChunker failed for ${filename} in ${target.repo}:`,
                 err
               );
+              logIngestEvent({ level: "warn", event: "chunk_error", corpus, repo: target.repo, errorType: err instanceof Error ? err.constructor.name : "Error", errorMessage: msg, timestamp: new Date().toISOString() });
             }
           }
         }
@@ -209,16 +249,19 @@ export async function ingestCorpus(
         allChunks.push(...repoChunks);
         byRepo[target.repo] = repoChunks.length;
 
+        const repoDurationMs = Date.now() - startedAtRepo;
         options.onProgress?.({
           type: "repo-done",
           repo: target.repo,
           chunks: repoChunks.length,
-          elapsedMs: Date.now() - startedAtRepo,
+          elapsedMs: repoDurationMs,
         });
+        logIngestEvent({ level: "info", event: "repo_done", corpus, repo: target.repo, chunkCount: repoChunks.length, durationMs: repoDurationMs, timestamp: new Date().toISOString() });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         console.log(chalk.red(`✗ Error on ${target.owner}/${target.repo}: ${msg}`));
         options.onProgress?.({ type: "repo-error", repo: target.repo, error: msg });
+        logIngestEvent({ level: "error", event: "fetch_error", corpus, repo: target.repo, errorType: err instanceof Error ? err.constructor.name : "Error", errorMessage: msg, timestamp: new Date().toISOString() });
       }
     }
   } else {
@@ -231,6 +274,7 @@ export async function ingestCorpus(
 
     for (const target of repos) {
       options.onProgress?.({ type: "repo-start", repo: target.repo });
+      logIngestEvent({ level: "info", event: "repo_start", corpus, repo: target.repo, timestamp: new Date().toISOString() });
       try {
         const startedAtRepo = Date.now();
         const markdown = await fetchTextFile(
@@ -264,12 +308,21 @@ export async function ingestCorpus(
           chars: markdown.length,
         });
 
-        const repoChunks = chunkMarkdown(markdown, {
-          repo: target.repo,
-          owner: target.owner,
-          branch: target.branch,
-          indexedAt,
-        });
+        let repoChunks: Chunk[];
+        try {
+          repoChunks = chunkMarkdown(markdown, {
+            repo: target.repo,
+            owner: target.owner,
+            branch: target.branch,
+            indexedAt,
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.log(chalk.red(`✗ Chunk error on ${target.owner}/${target.repo}: ${msg}`));
+          logIngestEvent({ level: "error", event: "chunk_error", corpus, repo: target.repo, errorType: err instanceof Error ? err.constructor.name : "Error", errorMessage: msg, timestamp: new Date().toISOString() });
+          options.onProgress?.({ type: "repo-error", repo: target.repo, error: msg });
+          continue;
+        }
 
         options.onProgress?.({
           type: "repo-chunked",
@@ -280,16 +333,19 @@ export async function ingestCorpus(
         allChunks.push(...repoChunks);
         byRepo[target.repo] = repoChunks.length;
 
+        const repoDurationMs = Date.now() - startedAtRepo;
         options.onProgress?.({
           type: "repo-done",
           repo: target.repo,
           chunks: repoChunks.length,
-          elapsedMs: Date.now() - startedAtRepo,
+          elapsedMs: repoDurationMs,
         });
+        logIngestEvent({ level: "info", event: "repo_done", corpus, repo: target.repo, chunkCount: repoChunks.length, durationMs: repoDurationMs, timestamp: new Date().toISOString() });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         console.log(chalk.red(`✗ Error on ${target.owner}/${target.repo}: ${msg}`));
         options.onProgress?.({ type: "repo-error", repo: target.repo, error: msg });
+        logIngestEvent({ level: "error", event: "fetch_error", corpus, repo: target.repo, errorType: err instanceof Error ? err.constructor.name : "Error", errorMessage: msg, timestamp: new Date().toISOString() });
       }
     }
   }
@@ -324,10 +380,17 @@ export async function ingestCorpus(
     totalChunks: allChunks.length,
   });
 
-  const embeddings = await embedTexts(
-    allChunks.map((c) => c.content),
-    "document"
-  );
+  let embeddings: number[][];
+  try {
+    embeddings = await embedTexts(
+      allChunks.map((c) => c.content),
+      "document"
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    logIngestEvent({ level: "error", event: "embed_error", corpus, errorType: err instanceof Error ? err.constructor.name : "Error", errorMessage: msg, chunkCount: allChunks.length, timestamp: new Date().toISOString() });
+    throw err;
+  }
 
   console.log(chalk.blue(`🔢 Embedding done: ${embeddings.length} chunks embedded`));
 
@@ -338,7 +401,13 @@ export async function ingestCorpus(
 
   options.onProgress?.({ type: "phase", phase: "upserting" });
 
-  await upsertChunks(corpus, chunksWithEmbedding);
+  try {
+    await upsertChunks(corpus, chunksWithEmbedding);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    logIngestEvent({ level: "error", event: "upsert_error", corpus, errorType: err instanceof Error ? err.constructor.name : "Error", errorMessage: msg, chunkCount: chunksWithEmbedding.length, timestamp: new Date().toISOString() });
+    throw err;
+  }
 
   console.log(
     chalk.green(
@@ -346,20 +415,24 @@ export async function ingestCorpus(
     )
   );
 
+  const totalElapsedMs = Date.now() - startedAt;
+
   options.onProgress?.({
     type: "complete",
     corpus,
     totalRepos: Object.keys(byRepo).length,
     totalChunks: allChunks.length,
-    elapsedMs: Date.now() - startedAt,
+    elapsedMs: totalElapsedMs,
   });
+
+  logIngestEvent({ level: "info", event: "corpus_done", corpus, chunkCount: allChunks.length, durationMs: totalElapsedMs, timestamp: new Date().toISOString() });
 
   return {
     corpus,
     totalRepos: Object.keys(byRepo).length,
     totalChunks: allChunks.length,
     byRepo,
-    elapsedMs: Date.now() - startedAt,
+    elapsedMs: totalElapsedMs,
   };
 }
 

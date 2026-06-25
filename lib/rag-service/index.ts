@@ -28,6 +28,7 @@ export {
   searchSimilar,
   searchSimilarText,
   countCorpus,
+  getCorpusHealth,
 } from "./store";
 
 export {
@@ -65,6 +66,8 @@ export type {
   IngestProgressCallback,
   IngestOptions,
   IngestCorpusOptions,
+  CorpusHealth,
+  CorpusHealthStatus,
 } from "./types";
 
 export type { MultiCorpusQueryResult } from "./query";

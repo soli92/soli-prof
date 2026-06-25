@@ -147,3 +147,13 @@ export interface IngestCorpusOptions {
  * Nome storico, equivalente a {@link IngestCorpusOptions}.
  */
 export type IngestOptions = IngestCorpusOptions;
+
+export type CorpusHealthStatus = "ok" | "empty" | "stale";
+
+export interface CorpusHealth {
+  corpusId: CorpusId;
+  lastIngestAt: string | null;
+  chunkCount: number;
+  repoCount: number;
+  status: CorpusHealthStatus;
+}
