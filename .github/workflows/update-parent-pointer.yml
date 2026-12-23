@@ -4,26 +4,52 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: update-parent-pointer
+  cancel-in-progress: true
+
+permissions: {}
+
 jobs:
   update-parent:
     runs-on: ubuntu-latest
+    env:
+      SUBMODULE_PATH: projects-repos/soli-prof
     steps:
+      # PARENT_REPO_PAT: fine-grained token limited to soli92/soli-projects, Contents read/write.
+      - name: Check token
+        env:
+          PARENT_REPO_PAT: ${{ secrets.PARENT_REPO_PAT }}
+        run: |
+          if [ -z "$PARENT_REPO_PAT" ]; then
+            echo "::error::Missing secret PARENT_REPO_PAT (fine-grained token for soli92/soli-projects, Contents read/write)."
+            exit 1
+          fi
+
       - name: Checkout soli-projects
         uses: actions/checkout@v4
         with:
           repository: soli92/soli-projects
+          ref: main
           token: ${{ secrets.PARENT_REPO_PAT }}
-          submodules: recursive
 
-      - name: Configure git
+      # Only the gitlink changes, so no submodule has to be cloned.
+      - name: Bump submodule pointer
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-
-      - name: Bump submodule pointer
-        run: |
-          git submodule update --remote projects-repos/soli-prof
-          git add projects-repos/soli-prof
-          git diff --staged --quiet && echo "Already up to date." && exit 0
-          git commit -m "chore: bump soli-prof to ${{ github.sha }}"
-          git push
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git reset --hard FETCH_HEAD
+            git update-index --cacheinfo "160000,$GITHUB_SHA,$SUBMODULE_PATH"
+            if git diff --cached --quiet; then
+              echo "Already up to date."
+              exit 0
+            fi
+            git commit -m "chore: bump soli-prof to $GITHUB_SHA"
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "Push rejected, retrying ($attempt/3)."
+          done
+          exit 1
